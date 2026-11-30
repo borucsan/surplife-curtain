@@ -12,13 +12,26 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 import homeassistant.util.color as color_util
 
-from .const import EFFECT_LIST, EFFECT_TO_ID
+from .const import DOMAIN, EFFECT_LIST, EFFECT_TO_ID
 from .coordinator import SurplifeCurtainEntity
 from .runtime import SurplifeRuntime, WedgedError
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Create one light entity per device."""
+    runtime: SurplifeRuntime = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities([SurplifeCurtainLight(runtime)])
 
 
 class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
