@@ -55,11 +55,6 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
         self._hs_color: tuple[float, float] = (0.0, 100.0)
         self._effect: str | None = None
 
-    @property
-    def available(self) -> bool:
-        """The entity is unavailable while the device is presumed wedged."""
-        return not self._runtime.status.get("wedged", False)
-
     # ── Turn on / off ────────────────────────────────────────────────
 
     async def async_turn_on(self, **kwargs) -> None:

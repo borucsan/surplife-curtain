@@ -147,3 +147,7 @@ class SurplifeCurtainConnection:
         _, payload = await self.send_and_wait(
             p.cmd_query_info(), p.match_info)
         return p.parse_info(payload)
+
+    async def keepalive(self) -> None:
+        """Send a keep-alive ping (status query). No response is awaited."""
+        await self.send(p.cmd_handshake())

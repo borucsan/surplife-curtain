@@ -20,6 +20,11 @@ class SurplifeCurtainEntity(CoordinatorEntity):
         self._runtime = runtime
 
     @property
+    def available(self) -> bool:
+        """Unavailable while the device is known-disconnected or wedged."""
+        return self._runtime.status.get("connected", True)
+
+    @property
     def device_info(self):
         return {
             "identifiers": {(DOMAIN, self._runtime.address)},

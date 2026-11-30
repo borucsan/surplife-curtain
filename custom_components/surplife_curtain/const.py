@@ -12,10 +12,14 @@ PLATFORMS = ["light", "number"]
 # always-connected session instead of polling.
 
 # Persistent-connection watchdog.
-WEDGE_THRESHOLD = 2
-WEDGE_COOLDOWN_S = 300
-RECONNECT_MIN_BACKOFF_S = 5.0
-RECONNECT_MAX_BACKOFF_S = 60.0
+WEDGE_THRESHOLD = 3
+WEDGE_COOLDOWN_S = 60
+RECONNECT_MIN_BACKOFF_S = 3.0
+RECONNECT_MAX_BACKOFF_S = 30.0
+
+# Interval between keep-alive pings (ea 81 status query) on a live connection.
+# Prevents the cheap BLE controller from dropping an idle link.
+KEEPALIVE_INTERVAL_S = 30.0
 
 # Default effect animation speed (0-100) when the user picks a pattern.
 DEFAULT_EFFECT_SPEED = 50

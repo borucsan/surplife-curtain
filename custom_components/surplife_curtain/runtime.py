@@ -35,6 +35,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import (
     DEFAULT_EFFECT_SPEED,
     DOMAIN,
+    KEEPALIVE_INTERVAL_S,
     RECONNECT_MAX_BACKOFF_S,
     RECONNECT_MIN_BACKOFF_S,
     WEDGE_COOLDOWN_S,
@@ -145,8 +146,37 @@ class PersistentConnection:
             self._conn = conn
             self._consecutive_timeouts = 0
             self._backoff = RECONNECT_MIN_BACKOFF_S
-            self._runtime.apply_status({"wedged": False})
+            self._runtime.apply_status({"wedged": False, "connected": True})
+            client.set_disconnected_callback(self._on_disconnect)
             return client, conn
+
+    def _on_disconnect(self, _client) -> None:
+        """Called by bleak when the BLE link drops."""
+        self._client = None
+        self._conn = None
+        _LOGGER.debug("Disconnected from %s", self._runtime.address)
+        self._runtime.hass.loop.call_soon_threadsafe(
+            self._runtime.apply_status, {"connected": False})
+
+    @property
+    def is_connected(self) -> bool:
+        """True when a live BLE session exists."""
+        return (
+            self._client is not None
+            and self._conn is not None
+            and self._client.is_connected
+        )
+
+    async def send_keepalive(self) -> None:
+        """Ping the device on the current connection (no reconnect)."""
+        if not self.is_connected:
+            return
+        await self._conn.keepalive()
+
+    async def drop(self) -> None:
+        """Drop a dead link so the next command reconnects."""
+        await self._disconnect_client()
+        self._runtime.apply_status({"connected": False})
 
     async def _disconnect_client(self) -> None:
         if self._client is not None and self._client.is_connected:
@@ -184,6 +214,10 @@ class PersistentConnection:
             return result
         except TimeoutError as err:
             self._consecutive_timeouts += 1
+            # A timeout usually means the link dropped silently; drop it so
+            # the next command reconnects instead of reusing a dead link.
+            await self._disconnect_client()
+            self._runtime.apply_status({"connected": False})
             if self._consecutive_timeouts >= self._runtime.wedge_threshold:
                 self._mark_wedged()
                 raise WedgedError(
@@ -230,10 +264,12 @@ class SurplifeRuntime:
             "firmware": None,
             "cols": 20,
             "rows": 20,
+            "connected": True,
         }
         self.speed: int = DEFAULT_EFFECT_SPEED
         self.wedge_threshold = WEDGE_THRESHOLD
         self.wedge_cooldown = WEDGE_COOLDOWN_S
+        self._keepalive_task: asyncio.Task | None = None
 
         self.connection = PersistentConnection(self)
         self.coordinator = DataUpdateCoordinator(
@@ -257,8 +293,22 @@ class SurplifeRuntime:
             _LOGGER.debug(
                 "Device %s not in the Bluetooth cache yet; will resolve on "
                 "first connect", self.address)
+        self._keepalive_task = self.hass.loop.create_task(self._keepalive_loop())
+
+    async def _keepalive_loop(self) -> None:
+        """Periodically ping a live connection to keep it from idling out."""
+        while True:
+            await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+            if not self.connection.is_connected:
+                continue
+            try:
+                await self.connection.send_keepalive()
+            except Exception:  # noqa: BLE001 - link died; reconnect on demand
+                await self.connection.drop()
 
     async def async_close(self) -> None:
+        if self._keepalive_task is not None:
+            self._keepalive_task.cancel()
         await self.connection.close()
 
     @property
