@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Large reverse-engineering artifacts (keep out of git).
+research/*.apk
+research/*.log

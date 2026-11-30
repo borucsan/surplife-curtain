@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Surplife Curtain",
+        "description": "Select a discovered curtain or enter its Bluetooth address.",
+        "data": {
+          "address": "Bluetooth address"
+        }
+      },
+      "confirm": {
+        "title": "Add Surplife Curtain",
+        "description": "Found {name} ({address}). Add it?"
+      }
+    },
+    "error": {
+      "invalid_address": "Enter a valid Bluetooth MAC address (AA:BB:CC:DD:EE:FF)."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  }
+}
