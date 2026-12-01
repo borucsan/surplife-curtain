@@ -296,15 +296,22 @@ class SurplifeRuntime:
         self._keepalive_task = self.hass.loop.create_task(self._keepalive_loop())
 
     async def _keepalive_loop(self) -> None:
-        """Periodically ping a live connection to keep it from idling out."""
+        """Keep a live link alive, and auto-recover when it drops.
+
+        On a live connection it pings periodically to prevent idle drops.
+        When disconnected it attempts to reconnect (cheap when the device is
+        not advertising) so the entity recovers on its own after a
+        power-cycle, without a manual toggle.
+        """
         while True:
             await asyncio.sleep(KEEPALIVE_INTERVAL_S)
-            if not self.connection.is_connected:
-                continue
             try:
-                await self.connection.send_keepalive()
-            except Exception:  # noqa: BLE001 - link died; reconnect on demand
-                await self.connection.drop()
+                if self.connection.is_connected:
+                    await self.connection.send_keepalive()
+                else:
+                    await self.connection.ensure_connected()
+            except Exception:  # noqa: BLE001 - retry on the next cycle
+                pass
 
     async def async_close(self) -> None:
         if self._keepalive_task is not None:
