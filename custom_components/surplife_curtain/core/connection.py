@@ -22,7 +22,7 @@ from . import protocol as p
 
 log = logging.getLogger(__name__)
 
-RESPONSE_TIMEOUT = 5.0
+RESPONSE_TIMEOUT = 8.0
 
 
 class SurplifeCurtainConnection:

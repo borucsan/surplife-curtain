@@ -11,6 +11,7 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
+    LightEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -39,6 +40,7 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
 
     _attr_has_entity_name = True
     _attr_supported_color_modes = {ColorMode.HS}
+    _attr_supported_features = LightEntityFeature.EFFECT
     _attr_effect_list = EFFECT_LIST
 
     def __init__(self, runtime: SurplifeRuntime) -> None:
@@ -78,7 +80,10 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
             hs_color = self._hs_color
 
         try:
-            await self._runtime.async_power(True)
+            # Power on only when transitioning from off; during colour-wheel
+            # drags the light is already on and this halves the BLE traffic.
+            if not self._attr_is_on:
+                await self._runtime.async_power(True)
             if effect_id is not None:
                 b100 = max(0, min(100, round(brightness / 255 * 100)))
                 await self._runtime.async_set_effect(

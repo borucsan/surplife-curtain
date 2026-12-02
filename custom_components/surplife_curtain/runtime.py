@@ -214,10 +214,8 @@ class PersistentConnection:
             return result
         except TimeoutError as err:
             self._consecutive_timeouts += 1
-            # A timeout usually means the link dropped silently; drop it so
-            # the next command reconnects instead of reusing a dead link.
-            await self._disconnect_client()
-            self._runtime.apply_status({"connected": False})
+            # A single slow response shouldn't tear the link down — only
+            # escalate to a reconnect/wedge after repeated timeouts.
             if self._consecutive_timeouts >= self._runtime.wedge_threshold:
                 self._mark_wedged()
                 raise WedgedError(
@@ -310,8 +308,13 @@ class SurplifeRuntime:
                     await self.connection.send_keepalive()
                 else:
                     await self.connection.ensure_connected()
-            except Exception:  # noqa: BLE001 - retry on the next cycle
-                pass
+            except Exception:  # noqa: BLE001 - link died or not reachable
+                # Drop a dead link so the entity reflects it and we retry
+                # cleanly on the next cycle.
+                try:
+                    await self.connection.drop()
+                except Exception:  # noqa: BLE001
+                    pass
 
     async def async_close(self) -> None:
         if self._keepalive_task is not None:
