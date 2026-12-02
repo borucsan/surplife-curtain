@@ -214,6 +214,10 @@ class PersistentConnection:
             return result
         except TimeoutError as err:
             self._consecutive_timeouts += 1
+            _LOGGER.warning(
+                "Command to %s timed out (%d/%d consecutive)",
+                self._runtime.address, self._consecutive_timeouts,
+                self._runtime.wedge_threshold)
             # A single slow response shouldn't tear the link down — only
             # escalate to a reconnect/wedge after repeated timeouts.
             if self._consecutive_timeouts >= self._runtime.wedge_threshold:

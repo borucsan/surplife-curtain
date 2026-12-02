@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.components.light import (
@@ -23,6 +24,11 @@ from .coordinator import SurplifeCurtainEntity
 from .runtime import SurplifeRuntime, WedgedError
 
 _LOGGER = logging.getLogger(__name__)
+
+# Debounce window for colour/effect changes: dragging the colour wheel emits
+# a burst of turn_on events; only the last one within this window is sent,
+# so the cheap BLE controller isn't flooded (which makes it wedge).
+_DEBOUNCE_S = 0.2
 
 
 async def async_setup_entry(
@@ -56,6 +62,8 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
         self._brightness = 255
         self._hs_color: tuple[float, float] = (0.0, 100.0)
         self._effect: str | None = None
+        self._pending_task: asyncio.Task | None = None
+        self._device_on = False  # whether the curtain is believed powered
 
     # ── Turn on / off ────────────────────────────────────────────────
 
@@ -67,8 +75,6 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
         if rgb_color is not None and hs_color is None:
             hs_color = color_util.color_RGB_to_hs(*rgb_color)
 
-        # Update the logical mode. Brightness-only (or bare) turn-ons keep
-        # the current mode and just re-apply it with the new brightness.
         if effect is not None and effect != "None":
             self._effect = effect
         elif hs_color is not None:
@@ -79,11 +85,49 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
         if hs_color is None:
             hs_color = self._hs_color
 
+        # Optimistic state update (keeps the UI responsive).
+        self._brightness = brightness
+        self._attr_is_on = True
+        self._attr_brightness = brightness
+        self._attr_hs_color = hs_color
+        self._attr_color_mode = ColorMode.HS
+        self._attr_effect = self._effect
+        self.async_write_ha_state()
+
+        self._schedule_send(effect_id, hs_color, brightness)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        if self._pending_task is not None and not self._pending_task.done():
+            self._pending_task.cancel()
+        self._attr_is_on = False
+        self.async_write_ha_state()
         try:
-            # Power on only when transitioning from off; during colour-wheel
-            # drags the light is already on and this halves the BLE traffic.
-            if not self._attr_is_on:
+            await self._runtime.async_power(False)
+            self._device_on = False
+        except WedgedError:
+            pass
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Failed to turn off: %s", err)
+
+    # ── Debounced command dispatch ───────────────────────────────────
+
+    def _schedule_send(self, effect_id, hs_color, brightness) -> None:
+        if self._pending_task is not None and not self._pending_task.done():
+            self._pending_task.cancel()
+        self._pending_task = asyncio.create_task(
+            self._send_debounced(effect_id, hs_color, brightness))
+
+    async def _send_debounced(self, effect_id, hs_color, brightness) -> None:
+        try:
+            await asyncio.sleep(_DEBOUNCE_S)
+        except asyncio.CancelledError:
+            return
+        if not self._attr_is_on:
+            return  # turned off while the debounce was pending
+        try:
+            if not self._device_on:
                 await self._runtime.async_power(True)
+                self._device_on = True
             if effect_id is not None:
                 b100 = max(0, min(100, round(brightness / 255 * 100)))
                 await self._runtime.async_set_effect(
@@ -92,28 +136,8 @@ class SurplifeCurtainLight(SurplifeCurtainEntity, LightEntity):
                 await self._runtime.async_set_color(
                     hs_color[0], hs_color[1], brightness)
         except WedgedError:
+            self._device_on = False
             self._attr_is_on = False
             self.async_write_ha_state()
-            return
         except Exception as err:  # noqa: BLE001 - surface in logs only
-            _LOGGER.debug("Failed to turn on: %s", err)
-
-        self._brightness = brightness
-        self._attr_is_on = True
-        self._attr_brightness = brightness
-        # colour_mode/hs_color stay populated so HA's state model is stable;
-        # `effect` reflects whether a pattern (vs solid colour) is active.
-        self._attr_hs_color = hs_color
-        self._attr_color_mode = ColorMode.HS
-        self._attr_effect = self._effect
-        self.async_write_ha_state()
-
-    async def async_turn_off(self, **kwargs) -> None:
-        try:
-            await self._runtime.async_power(False)
-        except WedgedError:
-            pass
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Failed to turn off: %s", err)
-        self._attr_is_on = False
-        self.async_write_ha_state()
+            _LOGGER.debug("Failed to apply state: %s", err)
